@@ -1,8 +1,13 @@
 // app/(tabs)/index.tsx
+import { HDate } from "@hebcal/core";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import DateTimePicker from "@react-native-community/datetimepicker";
+import * as Calendar from "expo-calendar";
+import * as Notifications from "expo-notifications";
 import React, { useState } from "react";
 import {
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,23 +20,12 @@ export default function Index() {
   const [lastPeriod, setLastPeriod] = useState(new Date());
   const [previousPeriod, setPreviousPeriod] = useState(
     new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
-  ); // ~30 days ago
+  );
   const [onah, setOnah] = useState<"day" | "night">("day");
   const [showLastPicker, setShowLastPicker] = useState(false);
   const [showPrevPicker, setShowPrevPicker] = useState(false);
   const [results, setResults] = useState<any>(null);
-
-  const handleCalculate = () => {
-    try {
-      const data = calculateAll(lastPeriod, previousPeriod, onah, {
-        orZarua: false,
-      });
-      setResults(data);
-      console.log("✅ Full calculation done!", data);
-    } catch (error: any) {
-      Alert.alert("Error", error.message);
-    }
-  };
+  const [loading, setLoading] = useState(false);
 
   const formatDate = (date: Date) => {
     return date.toLocaleDateString("en-US", {
@@ -42,11 +36,117 @@ export default function Index() {
     });
   };
 
+  const getHebrewDate = (date: Date) => {
+    try {
+      const hd = new HDate(date);
+      return hd.toString("he");
+    } catch {
+      return "—";
+    }
+  };
+
+  const handleCalculate = async () => {
+    setLoading(true);
+    try {
+      const orZaruaEnabled =
+        (await AsyncStorage.getItem("settings_or_zarua")) === "true";
+
+      const data = calculateAll(lastPeriod, previousPeriod, onah, {
+        orZarua: orZaruaEnabled,
+      });
+      setResults(data);
+
+      await addReminders(data, orZaruaEnabled);
+
+      Alert.alert("✅ Success!", "Vesetot calculated successfully.");
+    } catch (error: any) {
+      Alert.alert("Error", error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const addReminders = async (results: any, orZaruaEnabled: boolean) => {
+    const notifEnabled =
+      (await AsyncStorage.getItem("settings_notifications")) !== "false";
+    const calendarEnabled =
+      (await AsyncStorage.getItem("settings_calendar")) !== "false";
+
+    const vesets = [
+      {
+        name: "Beinonit",
+        data:
+          orZaruaEnabled && results.orZarua
+            ? results.orZarua.beinonit
+            : results.beinonit,
+      },
+      {
+        name: "Haflaga",
+        data:
+          orZaruaEnabled && results.orZarua
+            ? results.orZarua.haflaga
+            : results.haflaga,
+      },
+      {
+        name: "HaChodesh",
+        data:
+          orZaruaEnabled && results.orZarua
+            ? results.orZarua.chodesh
+            : results.chodesh,
+      },
+    ];
+
+    for (const veset of vesets) {
+      const eventDate = new Date(veset.data.date);
+
+      // === Calendar ===
+      if (calendarEnabled && Platform.OS !== "web") {
+        try {
+          const { status } = await Calendar.requestCalendarPermissionsAsync();
+          if (status === "granted") {
+            const calendars = await Calendar.getCalendarsAsync(
+              Calendar.EntityTypes.EVENT,
+            );
+            const target =
+              calendars.find((c) => c.allowsModifications) || calendars[0];
+
+            await Calendar.createEventAsync(target.id, {
+              title: `${veset.name} - Taharat Hamishpacha`,
+              startDate: eventDate,
+              endDate: new Date(eventDate.getTime() + 2 * 60 * 60 * 1000),
+              allDay: true,
+              notes: `Onah: ${veset.data.onah}\nHebrew: ${getHebrewDate(eventDate)}`,
+            });
+          }
+        } catch (e) {
+          console.log("Calendar skipped:", e);
+        }
+      }
+
+      // === Notification (Fixed) ===
+      if (notifEnabled) {
+        const triggerDate = new Date(eventDate);
+        triggerDate.setDate(triggerDate.getDate() - 1); // 1 day before
+
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: `🔔 ${veset.name} Tomorrow`,
+            body: `Tomorrow (${formatDate(eventDate)}) is a veset - ${veset.data.onah} onah\nHebrew: ${getHebrewDate(eventDate)}`,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: triggerDate,
+          },
+        });
+      }
+    }
+  };
+
   return (
     <ScrollView style={styles.container}>
       <Text style={styles.title}>Taharat Hamishpacha Calculator</Text>
 
-      {/* Last Period */}
+      {/* Date Inputs + Onah (same as before) */}
       <View style={styles.card}>
         <Text style={styles.label}>Last Period Date</Text>
         <TouchableOpacity
@@ -57,7 +157,6 @@ export default function Index() {
         </TouchableOpacity>
       </View>
 
-      {/* Previous Period */}
       <View style={styles.card}>
         <Text style={styles.label}>Previous Period Date</Text>
         <TouchableOpacity
@@ -68,7 +167,6 @@ export default function Index() {
         </TouchableOpacity>
       </View>
 
-      {/* Onah Selector */}
       <View style={styles.card}>
         <Text style={styles.label}>Onah</Text>
         <View style={styles.onahContainer}>
@@ -85,7 +183,6 @@ export default function Index() {
               🌞 Day
             </Text>
           </TouchableOpacity>
-
           <TouchableOpacity
             style={[styles.onahButton, onah === "night" && styles.onahSelected]}
             onPress={() => setOnah("night")}
@@ -102,72 +199,62 @@ export default function Index() {
         </View>
       </View>
 
-      {/* Calculate Button */}
       <TouchableOpacity
-        style={styles.calculateButton}
+        style={[styles.calculateButton, loading && { opacity: 0.7 }]}
         onPress={handleCalculate}
+        disabled={loading}
       >
-        <Text style={styles.calculateButtonText}>Calculate Vesetot</Text>
+        <Text style={styles.calculateButtonText}>
+          {loading ? "Calculating..." : "Calculate Vesetot"}
+        </Text>
       </TouchableOpacity>
 
-      {/* Results */}
+      {/* Results with Hebrew Date */}
       {results && (
         <View style={styles.resultsContainer}>
           <Text style={styles.resultTitle}>📅 Your Vesetot</Text>
 
-          <View style={styles.resultCard}>
-            <Text style={styles.resultType}>Beinonit (30 days)</Text>
-            <Text style={styles.resultDate}>
-              {formatDate(results.beinonit.date)}
-            </Text>
-            <Text style={styles.resultOnah}>
-              {results.beinonit.onah === "day" ? "🌞 Day" : "🌙 Night"}
-            </Text>
-          </View>
-
-          <View style={styles.resultCard}>
-            <Text style={styles.resultType}>Haflaga</Text>
-            <Text style={styles.resultDate}>
-              {formatDate(results.haflaga.date)}
-            </Text>
-            <Text style={styles.resultOnah}>
-              {results.haflaga.onah === "day" ? "🌞 Day" : "🌙 Night"}
-            </Text>
-          </View>
-
-          <View style={styles.resultCard}>
-            <Text style={styles.resultType}>Veset HaChodesh</Text>
-            <Text style={styles.resultDate}>
-              {formatDate(results.chodesh.date)}
-            </Text>
-            <Text style={styles.resultOnah}>
-              {results.chodesh.onah === "day" ? "🌞 Day" : "🌙 Night"}
-            </Text>
-          </View>
+          {["beinonit", "haflaga", "chodesh"].map((key) => {
+            const res = results.orZarua?.[key] || results[key];
+            const isOrZarua = !!results.orZarua;
+            return (
+              <View key={key} style={styles.resultCard}>
+                <Text style={styles.resultType}>
+                  {key === "beinonit"
+                    ? "Beinonit (30 days)"
+                    : key === "haflaga"
+                      ? "Haflaga"
+                      : "Veset HaChodesh"}
+                  {isOrZarua && " (Or Zarua)"}
+                </Text>
+                <Text style={styles.resultDate}>{formatDate(res.date)}</Text>
+                <Text style={styles.hebrewDate}>
+                  Hebrew: {getHebrewDate(res.date)}
+                </Text>
+                <Text style={styles.resultOnah}>
+                  {res.onah === "day" ? "🌞 Day" : "🌙 Night"}
+                </Text>
+              </View>
+            );
+          })}
         </View>
       )}
 
       {/* Date Pickers */}
-      {showLastPicker && (
+      {Platform.OS !== "web" && (showLastPicker || showPrevPicker) && (
         <DateTimePicker
-          value={lastPeriod}
+          value={showLastPicker ? lastPeriod : previousPeriod}
           mode="date"
-          display="calendar"
+          display={Platform.OS === "ios" ? "inline" : "calendar"}
           onChange={(event, selectedDate) => {
-            setShowLastPicker(false);
-            if (selectedDate) setLastPeriod(selectedDate);
-          }}
-        />
-      )}
-
-      {showPrevPicker && (
-        <DateTimePicker
-          value={previousPeriod}
-          mode="date"
-          display="calendar"
-          onChange={(event, selectedDate) => {
-            setShowPrevPicker(false);
-            if (selectedDate) setPreviousPeriod(selectedDate);
+            if (selectedDate) {
+              if (showLastPicker) setLastPeriod(selectedDate);
+              else setPreviousPeriod(selectedDate);
+            }
+            if (Platform.OS !== "ios") {
+              setShowLastPicker(false);
+              setShowPrevPicker(false);
+            }
           }}
         />
       )}
@@ -181,17 +268,14 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "bold",
     textAlign: "center",
-    marginBottom: 30,
-    marginTop: 20,
+    marginVertical: 20,
   },
   card: {
     backgroundColor: "white",
     borderRadius: 12,
-    padding: 15,
+    padding: 16,
     marginBottom: 16,
-    shadowColor: "#000",
     shadowOpacity: 0.1,
-    shadowRadius: 5,
     elevation: 3,
   },
   label: { fontSize: 16, fontWeight: "600", marginBottom: 8, color: "#444" },
@@ -216,8 +300,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#007AFF",
     padding: 18,
     borderRadius: 12,
-    marginTop: 10,
-    marginBottom: 30,
+    marginVertical: 20,
   },
   calculateButtonText: {
     color: "white",
@@ -237,5 +320,6 @@ const styles = StyleSheet.create({
   },
   resultType: { fontSize: 16, fontWeight: "600", color: "#555" },
   resultDate: { fontSize: 19, fontWeight: "bold", marginVertical: 4 },
+  hebrewDate: { fontSize: 16, color: "#007AFF", marginVertical: 2 },
   resultOnah: { fontSize: 16, color: "#666" },
 });

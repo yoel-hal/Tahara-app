@@ -1,72 +1,58 @@
 // src/logic/cycleCalculator.js
-// Production-quality Taharat Hamishpacha cycle calculator
-// Uses real Date objects + dayjs + @hebcal/core
-
 import { HDate } from "@hebcal/core";
 import dayjs from "dayjs";
 
 /**
- * Calculates Beinonit (average 30-day cycle)
- * +29 days from last period (includes the day itself)
+ * חישוב אור זרוע - עונה אחת לפני (לפי ההגדרה ההלכתית הנכונה)
  */
+const calculateOrZarua = (vesetDate, onah) => {
+  if (onah === "day") {
+    // ווסת ביום → אור זרוע = הלילה שלפני
+    const nightBefore = dayjs(vesetDate).subtract(1, "day").toDate();
+    return {
+      type: "Or Zarua",
+      date: nightBefore,
+      onah: "night",
+      isOrZarua: true,
+    };
+  } else {
+    // ווסת בלילה → אור זרוע = היום שלפני
+    const dayBefore = dayjs(vesetDate).subtract(1, "day").toDate();
+    return {
+      type: "Or Zarua",
+      date: dayBefore,
+      onah: "day",
+      isOrZarua: true,
+    };
+  }
+};
+
+/* שאר הפונקציות נשארות אותו דבר */
 export const calculateBeinonit = (lastPeriod, onah) => {
   console.log("🚀 Calculating Beinonit...");
-  const beinonitDate = dayjs(lastPeriod).add(29, "day").toDate();
-  console.log("✅ Beinonit result:", beinonitDate.toDateString());
-  return {
-    type: "Beinonit",
-    date: beinonitDate,
-    onah: onah,
-  };
+  const date = dayjs(lastPeriod).add(29, "day").toDate();
+  console.log("✅ Beinonit:", date.toDateString());
+  return { type: "Beinonit", date, onah };
 };
 
-/**
- * Calculates Veset Haflaga (based on interval between last two periods)
- */
 export const calculateHaflaga = (lastPeriod, previousPeriod, onah) => {
   console.log("🚀 Calculating Haflaga...");
-  if (!previousPeriod) {
-    throw new Error("Previous period date is required for Haflaga calculation");
-  }
-  const diffDays = dayjs(lastPeriod).diff(previousPeriod, "day");
-  console.log(`📏 Days between periods: ${diffDays}`);
-  const haflagaDate = dayjs(lastPeriod).add(diffDays, "day").toDate();
-  console.log("✅ Haflaga result:", haflagaDate.toDateString());
-  return {
-    type: "Haflaga",
-    date: haflagaDate,
-    onah: onah,
-  };
+  if (!previousPeriod) throw new Error("Previous period date is required");
+  const diff = dayjs(lastPeriod).diff(previousPeriod, "day");
+  const date = dayjs(lastPeriod).add(diff, "day").toDate();
+  console.log("✅ Haflaga:", date.toDateString());
+  return { type: "Haflaga", date, onah };
 };
 
-/**
- * Calculates Veset HaChodesh (same Hebrew date next month)
- * Handles edge cases (months with 29 days) automatically via @hebcal/core
- */
 export const calculateChodesh = (lastPeriod, onah) => {
   console.log("🚀 Calculating Veset HaChodesh...");
-
-  const lastHd = new HDate(lastPeriod);
-  console.log("📅 Last Hebrew date:", lastHd.toString());
-
-  // Clone + advance exactly one Hebrew month (safest way, handles leap years & short months)
-  const chodeshHd = new HDate(lastHd).add(1, "M");
-  console.log("📅 Next Hebrew date for Chodesh:", chodeshHd.toString());
-
-  const chodeshDate = chodeshHd.greg(); // returns real JS Date object
-  console.log("✅ HaChodesh result:", chodeshDate.toDateString());
-
-  return {
-    type: "Veset HaChodesh",
-    date: chodeshDate,
-    onah: onah,
-  };
+  const hd = new HDate(lastPeriod);
+  const nextHd = new HDate(hd).add(1, "M");
+  const date = nextHd.greg();
+  console.log("✅ HaChodesh:", date.toDateString());
+  return { type: "Veset HaChodesh", date, onah };
 };
 
-/**
- * Main function - calculates ALL three vesetot at once
- * Optional Or Zarua flag (you can enable it later in UI)
- */
 export const calculateAll = (
   lastPeriod,
   previousPeriod,
@@ -74,14 +60,6 @@ export const calculateAll = (
   options = {},
 ) => {
   console.log("🔥 Starting full cycle calculation...");
-  console.log(
-    "Inputs → Last:",
-    lastPeriod?.toDateString(),
-    "Prev:",
-    previousPeriod?.toDateString(),
-    "Onah:",
-    onah,
-  );
 
   const beinonit = calculateBeinonit(lastPeriod, onah);
   const haflaga = calculateHaflaga(lastPeriod, previousPeriod, onah);
@@ -91,13 +69,19 @@ export const calculateAll = (
     beinonit,
     haflaga,
     chodesh,
-    orZaruaEnabled: !!options.orZarua, // true = user wants "one earlier onah" later
+    orZaruaEnabled: !!options.orZarua,
   };
 
-  console.log("🎉 All calculations finished!");
-  console.log("Results:", results);
+  if (options.orZarua) {
+    results.orZarua = {
+      beinonit: calculateOrZarua(beinonit.date, beinonit.onah),
+      haflaga: calculateOrZarua(haflaga.date, haflaga.onah),
+      chodesh: calculateOrZarua(chodesh.date, chodesh.onah),
+    };
+  }
+
+  console.log("🎉 Calculation finished with Or Zarua:", options.orZarua);
   return results;
 };
 
-// Default export for convenience (you can use either way)
 export default calculateAll;
