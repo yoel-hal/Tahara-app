@@ -2,55 +2,48 @@
 import { HDate } from "@hebcal/core";
 import dayjs from "dayjs";
 
-/**
- * חישוב אור זרוע - עונה אחת לפני (לפי ההגדרה ההלכתית הנכונה)
- */
-const calculateOrZarua = (vesetDate, onah) => {
+export const calculateBeinonit = (lastPeriod, onah) => ({
+  type: "Beinonit",
+  date: dayjs(lastPeriod).add(29, "day").toDate(),
+  onah,
+});
+
+export const calculateHaflaga = (lastPeriod, previousPeriod, onah) => {
+  if (!previousPeriod) throw new Error("Previous period date is required");
+  const diffDays = dayjs(lastPeriod).diff(previousPeriod, "day");
+  return {
+    type: "Haflaga",
+    date: dayjs(lastPeriod).add(diffDays, "day").toDate(),
+    onah,
+  };
+};
+
+export const calculateChodesh = (lastPeriod, onah) => ({
+  type: "Veset HaChodesh",
+  date: new HDate(lastPeriod).add(1, "M").greg(),
+  onah,
+});
+
+// חישוב אור זרוע - עונה אחת לפני
+const calculateOrZaruaForVeset = (veset) => {
+  const { date, onah } = veset;
   if (onah === "day") {
-    // ווסת ביום → אור זרוע = הלילה שלפני
-    const nightBefore = dayjs(vesetDate).subtract(1, "day").toDate();
     return {
+      ...veset,
       type: "Or Zarua",
-      date: nightBefore,
+      date: dayjs(date).subtract(1, "day").toDate(),
       onah: "night",
       isOrZarua: true,
     };
   } else {
-    // ווסת בלילה → אור זרוע = היום שלפני
-    const dayBefore = dayjs(vesetDate).subtract(1, "day").toDate();
     return {
+      ...veset,
       type: "Or Zarua",
-      date: dayBefore,
+      date: dayjs(date).subtract(1, "day").toDate(),
       onah: "day",
       isOrZarua: true,
     };
   }
-};
-
-/* שאר הפונקציות נשארות אותו דבר */
-export const calculateBeinonit = (lastPeriod, onah) => {
-  console.log("🚀 Calculating Beinonit...");
-  const date = dayjs(lastPeriod).add(29, "day").toDate();
-  console.log("✅ Beinonit:", date.toDateString());
-  return { type: "Beinonit", date, onah };
-};
-
-export const calculateHaflaga = (lastPeriod, previousPeriod, onah) => {
-  console.log("🚀 Calculating Haflaga...");
-  if (!previousPeriod) throw new Error("Previous period date is required");
-  const diff = dayjs(lastPeriod).diff(previousPeriod, "day");
-  const date = dayjs(lastPeriod).add(diff, "day").toDate();
-  console.log("✅ Haflaga:", date.toDateString());
-  return { type: "Haflaga", date, onah };
-};
-
-export const calculateChodesh = (lastPeriod, onah) => {
-  console.log("🚀 Calculating Veset HaChodesh...");
-  const hd = new HDate(lastPeriod);
-  const nextHd = new HDate(hd).add(1, "M");
-  const date = nextHd.greg();
-  console.log("✅ HaChodesh:", date.toDateString());
-  return { type: "Veset HaChodesh", date, onah };
 };
 
 export const calculateAll = (
@@ -59,28 +52,20 @@ export const calculateAll = (
   onah,
   options = {},
 ) => {
-  console.log("🔥 Starting full cycle calculation...");
-
   const beinonit = calculateBeinonit(lastPeriod, onah);
   const haflaga = calculateHaflaga(lastPeriod, previousPeriod, onah);
   const chodesh = calculateChodesh(lastPeriod, onah);
 
-  const results = {
-    beinonit,
-    haflaga,
-    chodesh,
-    orZaruaEnabled: !!options.orZarua,
-  };
+  const results = { beinonit, haflaga, chodesh };
 
   if (options.orZarua) {
     results.orZarua = {
-      beinonit: calculateOrZarua(beinonit.date, beinonit.onah),
-      haflaga: calculateOrZarua(haflaga.date, haflaga.onah),
-      chodesh: calculateOrZarua(chodesh.date, chodesh.onah),
+      beinonit: calculateOrZaruaForVeset(beinonit),
+      haflaga: calculateOrZaruaForVeset(haflaga),
+      chodesh: calculateOrZaruaForVeset(chodesh),
     };
   }
 
-  console.log("🎉 Calculation finished with Or Zarua:", options.orZarua);
   return results;
 };
 
